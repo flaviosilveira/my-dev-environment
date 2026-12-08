@@ -24,7 +24,7 @@ Simple script to install, update or remove my development environment.
   * `~/.local/bin/dev-cleanup`, run weekly by launchd (Sundays 03:00)
   * Removes only regenerable dev leftovers: stale agent temp dirs, Chrome code-sign clone, old Xcode DerivedData, dangling Docker images/build cache, brew/pnpm caches, idle Nx caches
   * Never touches Docker volumes or worktrees; lists stale worktrees as `REVIEW` in `~/Library/Logs/dev-cleanup.log`
-  * `DRY_RUN=1 dev-cleanup` previews; also sets `NX_MAX_CACHE_SIZE=2GB`
+  * `DRY_RUN=1 dev-cleanup` previews; also sets `NX_MAX_CACHE_SIZE=2GB` in `~/.zshenv`, so agents' non-interactive shells get it too
 * Shortcuts, in your shell's profile (`~/.zshrc` for zsh; `~/.bashrc` for bash on Linux, `~/.bash_profile` on macOS)
   * Git: `gs` status, `ga` add, `gd` diff, `gc` commit, `gp` pull, `gch` checkout
   * Shell: `ll` (ls -l), `v` (Yazi with no arguments, Vim with a file)

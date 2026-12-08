@@ -11,8 +11,10 @@ if [[ "$OS_TYPE" == "macos" ]]; then
   rm -f "$HOME/Library/LaunchAgents/$LABEL.plist"
 fi
 rm -f "$HOME/.local/bin/dev-cleanup"
-if [ -f "$PROFILE_FILE" ]; then
-  sed_inplace '/^## Nx cache cap per worktree (dev-cleanup) ##$/d' "$PROFILE_FILE"
-  sed_inplace '/^export NX_MAX_CACHE_SIZE=/d' "$PROFILE_FILE"
-fi
+for file in "$PROFILE_FILE" "$HOME/.zshenv"; do
+  if [ -f "$file" ]; then
+    sed_inplace '/^## Nx cache cap per worktree (dev-cleanup) ##$/d' "$file"
+    sed_inplace '/^export NX_MAX_CACHE_SIZE=/d' "$file"
+  fi
+done
 printf "dev-cleanup removed!\n\n"
