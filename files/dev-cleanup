@@ -1,5 +1,5 @@
 #!/bin/zsh
-# Daily disk hygiene for dev work: removes regenerable caches/temp files and worktrees of merged PRs; reports the other worktrees.
+# Daily disk hygiene for dev work: removes regenerable caches/temp files and finished worktrees, strips idle ones; reports the rest.
 set -u
 export PATH="$HOME/.asdf/shims:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 
@@ -8,6 +8,8 @@ DEV=$HOME/dev
 TMP_DAYS=3
 DERIVED_DAYS=7
 STALE_DAYS=14
+REVIEW_IDLE_DAYS=1
+IDLE_DAYS=2
 
 free_kb() { df -k / | awk 'NR==2 {print $4}' }
 log() { if (( ${DRY_RUN:-0} )); then print -r -- "$*"; else print -r -- "$(date '+%F %T') $*" >> $LOG; fi }
@@ -33,35 +35,58 @@ has_unsaved_git() {
   done
   return 1
 }
-# Safe to drop: idle, no local changes, and HEAD is exactly the head of a merged PR (nothing committed after).
-merged_pr_worktree() {
-  local repo=$1 wt=$2 br head prhead
+CWDS=$(lsof -a -d cwd 2>/dev/null | awk 'NR>1 {print $NF}')
+busy() { in_use "$1/" || print -r -- "$CWDS" | awk -v p="$1" '$0 == p || index($0, p "/") == 1 {f=1} END {exit !f}' }
+touched_within() {
+  [[ -n $(find "$1" \( -name node_modules -o -name .nx -o -name dist -o -name .git -o -name .ci-logs \) -prune -o -type f -mtime -$2 -print -quit 2>/dev/null) ]]
+}
+pr_state() { (cd $1 && gh pr view "$2" --json state --jq .state 2>/dev/null) }
+
+# Branch worktree whose PR is merged or closed, with no tracked changes and every commit on a remote.
+finished_branch_worktree() {
+  local repo=$1 wt=$2 br state
   br=$(git -C $wt rev-parse --abbrev-ref HEAD 2>/dev/null)
   [[ -n $br && $br != HEAD ]] || return 1
-  [[ -z $(git -C $wt status --porcelain 2>/dev/null) ]] || return 1
-  in_use "$wt/" && return 1
-  head=$(git -C $wt rev-parse HEAD 2>/dev/null)
-  prhead=$(cd $repo && gh pr list --head "$br" --state merged --json headRefOid --jq '.[0].headRefOid' 2>/dev/null)
-  [[ -n $prhead && $head == $prhead ]]
+  [[ -z $(git -C $wt status --porcelain --untracked-files=no 2>/dev/null) ]] || return 1
+  [[ -z $(git -C $wt log --oneline -1 HEAD --not --remotes 2>/dev/null) ]] || return 1
+  state=$(cd $repo && gh pr list --head "$br" --state all --json state --jq '.[0].state' 2>/dev/null)
+  [[ $state == MERGED || $state == CLOSED ]]
+}
+
+# review-worktrees/<PR> are throwaway checkouts made by the review loop, which recreates them on demand.
+review_worktree_done() {
+  local repo=$1 wt=$2 n=${2:t} state
+  [[ ${wt:h:t} == review-worktrees ]] || return 1
+  state=$(pr_state $repo $n)
+  [[ $state == MERGED || $state == CLOSED ]] && return 0
+  ! touched_within $wt $REVIEW_IDLE_DAYS
 }
 
 # Repos with a wt:rm script (alchemy) also drop the worktree's test databases and Redis keys.
 remove_worktree() {
-  local repo=$1 wt=$2 kb
+  local repo=$1 wt=$2 why=$3 kb
   kb=$(du -sk "$wt" 2>/dev/null | cut -f1)
-  if (( DRY_RUN )); then print -r -- "would remove worktree $(human ${kb:-0})  $wt"; return; fi
+  if (( DRY_RUN )); then print -r -- "would remove worktree $(human ${kb:-0})  $wt ($why)"; return; fi
   git -C $repo worktree unlock $wt 2>/dev/null
   if grep -q '"wt:rm"' $repo/package.json 2>/dev/null; then
-    (cd $repo && pnpm wt:rm $wt >/dev/null 2>&1)
+    (cd $repo && pnpm wt:rm $wt --force >/dev/null 2>&1)
   else
-    git -C $repo worktree remove $wt >/dev/null 2>&1
+    git -C $repo worktree remove --force $wt >/dev/null 2>&1
   fi
   if [[ -d $wt ]]; then
     log "FAILED worktree removal $wt"
   else
     removed_kb=$(( removed_kb + ${kb:-0} ))
-    log "removed worktree $(human ${kb:-0})  $wt (PR merged)"
+    log "removed worktree $(human ${kb:-0})  $wt ($why)"
   fi
+}
+
+# Idle worktree keeps its code; installed packages and build output come back with pnpm install / a build.
+strip_deps() {
+  local wt=$1 d
+  for d in $wt/node_modules(N/) $wt/apps/*/node_modules(N/) $wt/packages/*/node_modules(N/) $wt/dist(N/) $wt/.nx(N/); do
+    remove "$d"
+  done
 }
 
 before=$(free_kb)
@@ -104,16 +129,18 @@ for g in $repos; do
   (( DRY_RUN )) || git -C $repo worktree prune 2>/dev/null
   git -C $repo worktree list --porcelain 2>/dev/null | awk '/^worktree /{print substr($0,10)}' | tail -n +2 | while read -r wt; do
     git -C $wt rev-parse --git-dir >/dev/null 2>&1 || continue
-    if merged_pr_worktree $repo $wt; then
-      remove_worktree $repo $wt
+    busy $wt && continue
+    if review_worktree_done $repo $wt; then
+      remove_worktree $repo $wt "review copy, PR done or idle"
       continue
     fi
+    if finished_branch_worktree $repo $wt; then
+      remove_worktree $repo $wt "PR merged/closed"
+      continue
+    fi
+    touched_within $wt $IDLE_DAYS || strip_deps $wt
     last=$(git -C $wt log -1 --format=%ct 2>/dev/null)
     age=$(( ( $(date +%s) - ${last:-0} ) / 86400 ))
-    nx=$(du -sk $wt/.nx 2>/dev/null | cut -f1)
-    if (( age >= STALE_DAYS )) && [[ -d $wt/.nx/cache ]] && ! in_use "$wt/"; then
-      remove "$wt/.nx/cache"
-    fi
     dirty=$(git -C $wt status --porcelain 2>/dev/null | wc -l | tr -d ' ')
     unpushed=$(git -C $wt log --oneline HEAD --not --remotes 2>/dev/null | wc -l | tr -d ' ')
     merged=no
@@ -121,6 +148,11 @@ for g in $repos; do
     (( age >= STALE_DAYS )) || [[ $merged == yes ]] && \
       log "REVIEW worktree $wt  branch=$(git -C $wt rev-parse --abbrev-ref HEAD) age=${age}d merged=$merged dirty=$dirty unpushed=$unpushed size=$(du -sh $wt 2>/dev/null | cut -f1)"
   done
+done
+
+for d in $DEV/*/review-worktrees/*(N/); do
+  git -C $d rev-parse --git-dir >/dev/null 2>&1 && continue
+  busy $d || touched_within $d $REVIEW_IDLE_DAYS || remove "$d"
 done
 
 after=$(free_kb)
