@@ -11,8 +11,6 @@
 	</array>
 	<key>StartCalendarInterval</key>
 	<dict>
-		<key>Weekday</key>
-		<integer>0</integer>
 		<key>Hour</key>
 		<integer>3</integer>
 		<key>Minute</key>

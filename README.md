@@ -21,7 +21,7 @@ Simple script to install, update or remove my development environment.
 * Gnu Softwares
   * Sed (via homebrew)
 * Dev Cleanup (macOS)
-  * `~/.local/bin/dev-cleanup`, run weekly by launchd (Sundays 03:00)
+  * `~/.local/bin/dev-cleanup`, run daily by launchd (03:00)
   * Removes only regenerable dev leftovers: stale agent temp dirs, Chrome code-sign clone, old Xcode DerivedData, dangling Docker images/build cache, brew/pnpm caches, idle Nx caches
   * Removes worktrees whose PR merged (no local changes, idle, HEAD is the PR head; `pnpm wt:rm` where the repo has it); never touches Docker volumes; lists other stale worktrees as `REVIEW` in `~/Library/Logs/dev-cleanup.log`
   * `DRY_RUN=1 dev-cleanup` previews; also sets `NX_MAX_CACHE_SIZE=2GB` in `~/.zshenv`, so agents' non-interactive shells get it too

@@ -1,5 +1,5 @@
 #!/bin/zsh
-# Weekly disk hygiene for dev work: removes regenerable caches/temp files and worktrees of merged PRs; reports the other worktrees.
+# Daily disk hygiene for dev work: removes regenerable caches/temp files and worktrees of merged PRs; reports the other worktrees.
 set -u
 export PATH="$HOME/.asdf/shims:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 

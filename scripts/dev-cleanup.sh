@@ -32,5 +32,5 @@ else
   PROFILE_FILE="$ENV_FILE" add_to_profile "## Nx cache cap per worktree (dev-cleanup) ##"
   PROFILE_FILE="$ENV_FILE" add_to_profile "export NX_MAX_CACHE_SIZE=2GB"
 
-  printf "dev-cleanup installed! Runs Sundays 03:00. Preview with: DRY_RUN=1 dev-cleanup\n\n"
+  printf "dev-cleanup installed! Runs daily at 03:00. Preview with: DRY_RUN=1 dev-cleanup\n\n"
 fi
