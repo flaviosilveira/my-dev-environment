@@ -1,5 +1,5 @@
 #!/bin/zsh
-# Weekly disk hygiene for dev work: removes only regenerable caches/temp files; reports, never deletes, worktrees.
+# Weekly disk hygiene for dev work: removes regenerable caches/temp files and worktrees of merged PRs; reports the other worktrees.
 set -u
 export PATH="$HOME/.asdf/shims:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 
@@ -32,6 +32,36 @@ has_unsaved_git() {
     [[ -n $(git -C "$wt" log --oneline -1 HEAD --not --remotes 2>/dev/null) ]] && return 0
   done
   return 1
+}
+# Safe to drop: idle, no local changes, and HEAD is exactly the head of a merged PR (nothing committed after).
+merged_pr_worktree() {
+  local repo=$1 wt=$2 br head prhead
+  br=$(git -C $wt rev-parse --abbrev-ref HEAD 2>/dev/null)
+  [[ -n $br && $br != HEAD ]] || return 1
+  [[ -z $(git -C $wt status --porcelain 2>/dev/null) ]] || return 1
+  in_use "$wt/" && return 1
+  head=$(git -C $wt rev-parse HEAD 2>/dev/null)
+  prhead=$(cd $repo && gh pr list --head "$br" --state merged --json headRefOid --jq '.[0].headRefOid' 2>/dev/null)
+  [[ -n $prhead && $head == $prhead ]]
+}
+
+# Repos with a wt:rm script (alchemy) also drop the worktree's test databases and Redis keys.
+remove_worktree() {
+  local repo=$1 wt=$2 kb
+  kb=$(du -sk "$wt" 2>/dev/null | cut -f1)
+  if (( DRY_RUN )); then print -r -- "would remove worktree $(human ${kb:-0})  $wt"; return; fi
+  git -C $repo worktree unlock $wt 2>/dev/null
+  if grep -q '"wt:rm"' $repo/package.json 2>/dev/null; then
+    (cd $repo && pnpm wt:rm $wt >/dev/null 2>&1)
+  else
+    git -C $repo worktree remove $wt >/dev/null 2>&1
+  fi
+  if [[ -d $wt ]]; then
+    log "FAILED worktree removal $wt"
+  else
+    removed_kb=$(( removed_kb + ${kb:-0} ))
+    log "removed worktree $(human ${kb:-0})  $wt (PR merged)"
+  fi
 }
 
 before=$(free_kb)
@@ -74,6 +104,10 @@ for g in $repos; do
   (( DRY_RUN )) || git -C $repo worktree prune 2>/dev/null
   git -C $repo worktree list --porcelain 2>/dev/null | awk '/^worktree /{print substr($0,10)}' | tail -n +2 | while read -r wt; do
     git -C $wt rev-parse --git-dir >/dev/null 2>&1 || continue
+    if merged_pr_worktree $repo $wt; then
+      remove_worktree $repo $wt
+      continue
+    fi
     last=$(git -C $wt log -1 --format=%ct 2>/dev/null)
     age=$(( ( $(date +%s) - ${last:-0} ) / 86400 ))
     nx=$(du -sk $wt/.nx 2>/dev/null | cut -f1)
